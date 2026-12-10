@@ -1,0 +1,178 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official Servas image
+    # (beromir/servas on Docker
+    # Hub, the project's own
+    # image), version-pinned to
+    # the 1.2.0 tag for amd64
+    # and arm64 (verified from
+    # the Docker Hub and
+    # registry APIs), not
+    # latest. The image is
+    # bundled unmodified.
+    # Servas is GPL-3.0
+    # licensed, bundled
+    # dependencies under their
+    # own licences, and the
+    # Servas name is a
+    # trademark of its owner
+    # (see the .lang, disclosed
+    # in all 26 languages). It
+    # manages bookmarks with
+    # tags, nested groups,
+    # smart groups, two-factor
+    # authentication and
+    # multiple users in one
+    # container on this one
+    # port, using embedded
+    # SQLite. No external
+    # database is used.
+    image: beromir/servas:1.2.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS app data folder
+    # is mounted at /data and
+    # holds everything that
+    # must persist: the .env
+    # file (with the randomly
+    # generated application
+    # key, mode 600, see the
+    # entrypoint below), the
+    # SQLite database folder
+    # (sqlite/) with bookmarks,
+    # accounts and two-factor
+    # secrets, and the web
+    # server's own data folder.
+    # Privacy: anyone who can
+    # read the app data folder
+    # can read the bookmarks,
+    # accounts, two-factor
+    # secrets and application
+    # key; protect and back it
+    # up. Deleting the app
+    # data folder deletes all
+    # bookmarks and accounts
+    # (disclosed in all 26
+    # languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # Web interface only (80
+    # inside the container, the
+    # image's own listener) at
+    # http://<NAS>:18365/.
+    # Create your account at
+    # /register immediately
+    # after first start, then
+    # set
+    # SERVAS_ENABLE_REGISTRATION
+    # to false in the .env file
+    # in the app data folder
+    # and restart the app to
+    # close registration; until
+    # then anyone who can reach
+    # the port can register.
+    # There is no fixed or
+    # packaged password. The
+    # HTTP is unencrypted, so
+    # use it only on a trusted
+    # LAN and never expose it
+    # to the internet (see the
+    # .lang, disclosed in all
+    # 26 languages). Only this
+    # one host port is
+    # published; the HTTPS and
+    # admin ports the image
+    # exposes are not
+    # published.
+    ports:
+      - "18365:80"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - APP_TIMEZONE=${TZ:-Asia/Shanghai}
+    # user: "0:0" is DELIBERATE.
+    # The image declares no
+    # user (root is its own
+    # default): the server
+    # binds port 80 and the
+    # entrypoint must write
+    # the generated .env, the
+    # SQLite database and the
+    # application folders,
+    # whose ownership the
+    # package cannot assume.
+    # This root reason is
+    # disclosed in the .lang
+    # in all 26 languages and
+    # in the submission
+    # Remarks.
+    # Third-party API
+    # disclosure: by default
+    # no external service is
+    # contacted; only when a
+    # user saves a bookmark
+    # without a title does
+    # Servas connect to that
+    # bookmark's URL to fetch
+    # the page title (verified
+    # in the upstream source
+    # and live). This is
+    # disclosed in the .lang
+    # in all 26 languages.
+    user: "0:0"
+    # First-start wrapper: if
+    # /data/.env is absent,
+    # generate it with a random
+    # application key (mode
+    # 600) and the SQLite
+    # settings; link it to
+    # /app/.env and link the
+    # SQLite folder into the
+    # app data folder; then
+    # exec the image's own
+    # entrypoint (migrations,
+    # caches, web server). An
+    # existing .env is never
+    # overwritten, so closing
+    # registration there (see
+    # above) survives
+    # restarts.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/sqlite
+        if [ ! -s /data/.env ]; then
+          key=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
+          printf '%s\n' "APP_NAME=Servas" "APP_ENV=production" "APP_KEY=base64:$key" "APP_DEBUG=false" "APP_URL=http://localhost:18365" "SERVAS_ENABLE_REGISTRATION=true" "SERVAS_SHOW_APP_VERSION=true" "DB_CONNECTION=sqlite" "DB_DATABASE=/app/database/sqlite/database.sqlite" "DB_FOREIGN_KEYS=true" "SESSION_DRIVER=database" "CACHE_DRIVER=file" "LOG_CHANNEL=stderr" > /data/.env
+          chmod 600 /data/.env
+        fi
+        ln -sf /data/.env /app/.env
+        if [ ! -L /app/database/sqlite ]; then
+          rm -rf /app/database/sqlite
+          ln -s /data/sqlite /app/database/sqlite
+        fi
+        exec /docker-entrypoint.sh
+    healthcheck:
+      # HTTP probe of the login
+      # page over busybox wget
+      # (present in the Alpine
+      # image; verified live:
+      # exit 0 against the
+      # running server, exit 1
+      # against a wrong port).
+      # Proxy variables are
+      # removed so they cannot
+      # divert the probe.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -O /dev/null http://127.0.0.1/login || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18365
+    protocol: http
