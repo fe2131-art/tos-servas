@@ -93,6 +93,14 @@ services:
       - APP_TIMEZONE=${TZ:-Asia/Shanghai}
       - HOME=/data
       - XDG_CONFIG_HOME=/data
+      - PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/data/php-ini
+      # PHP_INI_SCAN_DIR keeps the image's own conf.d and adds the
+      # override below, so opcache.file_cache points at a directory
+      # uid 1000 can write. The image's zzz-custom-php.ini sets
+      # opcache.file_cache to /var/cache/php/opcache (root-owned
+      # 700); PHP 8.5 treats an inaccessible file_cache path as a
+      # fatal startup error, so without this override FrankenPHP
+      # dies immediately as uid 1000 (verified live 2026-12-17).
     # user: "1000:1000" is DELIBERATE (V1 remediation).
     # The image declares no user (root is its own
     # default), but the package now runs as
@@ -119,7 +127,11 @@ services:
     # carried over from the old 1.2.0 package
     # (which pointed at /app/...) keeps reading
     # the existing database instead of creating
-    # an empty one. The generated Caddyfile only
+    # an empty one. The wrapper also writes a PHP
+    # ini override pointing opcache.file_cache at
+    # /data/opcache (the image default is a
+    # root-owned directory PHP 8.5 refuses as a
+    # fatal error under uid 1000). The generated Caddyfile only
     # rewrites the document root to /data/app/
     # public. Then migrations, config:cache and
     # view:cache run inside the copy (writable as
@@ -133,6 +145,8 @@ services:
       - |
         set -e
         mkdir -p /data/sqlite /data/storage/framework/cache /data/storage/framework/sessions /data/storage/framework/views /data/storage/logs /data/caddy
+        mkdir -p /data/php-ini /data/opcache
+        printf '%s\n' 'opcache.file_cache=/data/opcache' > /data/php-ini/99-servas.ini
         touch /data/sqlite/database.sqlite
         if [ ! -f /data/.app-copy-1.2.0 ]; then
           rm -rf /data/app.tmp /data/app
