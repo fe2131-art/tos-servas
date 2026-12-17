@@ -91,70 +91,71 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - APP_TIMEZONE=${TZ:-Asia/Shanghai}
-    # user: "0:0" is DELIBERATE.
-    # The image declares no
-    # user (root is its own
-    # default): the server
-    # binds port 80 and the
-    # entrypoint must write
-    # the generated .env, the
-    # SQLite database and the
-    # application folders,
-    # whose ownership the
-    # package cannot assume.
-    # This root reason is
-    # disclosed in the .lang
-    # in all 26 languages and
-    # in the submission
-    # Remarks.
-    # Third-party API
-    # disclosure: by default
-    # no external service is
-    # contacted; only when a
-    # user saves a bookmark
-    # without a title does
-    # Servas connect to that
-    # bookmark's URL to fetch
-    # the page title (verified
-    # in the upstream source
-    # and live). This is
-    # disclosed in the .lang
-    # in all 26 languages.
-    user: "0:0"
-    # First-start wrapper: if
-    # /data/.env is absent,
-    # generate it with a random
-    # application key (mode
-    # 600) and the SQLite
-    # settings; link it to
-    # /app/.env and link the
-    # SQLite folder into the
-    # app data folder; then
-    # exec the image's own
-    # entrypoint (migrations,
-    # caches, web server). An
-    # existing .env is never
-    # overwritten, so closing
-    # registration there (see
-    # above) survives
+      - HOME=/data
+      - XDG_CONFIG_HOME=/data
+    # user: "1000:1000" is DELIBERATE (V1 remediation).
+    # The image declares no user (root is its own
+    # default), but the package now runs as
+    # non-root uid 1000. The server binds port 80
+    # through the frankenphp binary's file
+    # capability (cap_net_bind_service), and all
+    # writable paths live under /data (see the
+    # entrypoint below). This non-root user is
+    # disclosed in the .lang in all 26 languages
+    # and in the submission Remarks.
+    user: "1000:1000"
+    # First-start wrapper (design B: copy the app
+    # tree into the data folder and run from the
+    # copy). On first start the whole /app tree
+    # (about 11 MB) is copied to /data/app and a
+    # marker file records the copy; later starts
+    # skip the copy. /data/app/storage is replaced
+    # by a symlink to /data/storage so user data
+    # survives an upgrade-time re-copy. /data/.env
+    # is the persistent original (random app key,
+    # mode 600); it is copied into the app copy on
+    # every start, and DB_DATABASE is normalised
+    # to /data/sqlite/database.sqlite so an .env
+    # carried over from the old 1.2.0 package
+    # (which pointed at /app/...) keeps reading
+    # the existing database instead of creating
+    # an empty one. The generated Caddyfile only
+    # rewrites the document root to /data/app/
+    # public. Then migrations, config:cache and
+    # view:cache run inside the copy (writable as
+    # uid 1000) and frankenphp starts. An existing
+    # .env is never overwritten, so closing
+    # registration there (see above) survives
     # restarts.
     entrypoint:
       - /bin/sh
       - -c
       - |
         set -e
-        mkdir -p /data/sqlite
+        mkdir -p /data/sqlite /data/storage/framework/cache /data/storage/framework/sessions /data/storage/framework/views /data/storage/logs /data/caddy
+        touch /data/sqlite/database.sqlite
+        if [ ! -f /data/.app-copy-1.2.0 ]; then
+          rm -rf /data/app.tmp /data/app
+          cp -r /app /data/app.tmp
+          mv /data/app.tmp /data/app
+          touch /data/.app-copy-1.2.0
+        fi
+        rm -rf /data/app/storage
+        ln -s /data/storage /data/app/storage
         if [ ! -s /data/.env ]; then
-          key=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
-          printf '%s\n' "APP_NAME=Servas" "APP_ENV=production" "APP_KEY=base64:$key" "APP_DEBUG=false" "APP_URL=http://localhost:18365" "SERVAS_ENABLE_REGISTRATION=true" "SERVAS_SHOW_APP_VERSION=true" "DB_CONNECTION=sqlite" "DB_DATABASE=/app/database/sqlite/database.sqlite" "DB_FOREIGN_KEYS=true" "SESSION_DRIVER=database" "CACHE_DRIVER=file" "LOG_CHANNEL=stderr" > /data/.env
+          key=$$(head -c 32 /dev/urandom | base64 | tr -d '\n')
+          printf '%s\n' "APP_NAME=Servas" "APP_ENV=production" "APP_KEY=base64:$$key" "APP_DEBUG=false" "APP_URL=http://localhost:18365" "SERVAS_ENABLE_REGISTRATION=true" "SERVAS_SHOW_APP_VERSION=true" "DB_CONNECTION=sqlite" "DB_DATABASE=/data/sqlite/database.sqlite" "DB_FOREIGN_KEYS=true" "SESSION_DRIVER=database" "CACHE_DRIVER=file" "LOG_CHANNEL=stderr" > /data/.env
           chmod 600 /data/.env
         fi
-        ln -sf /data/.env /app/.env
-        if [ ! -L /app/database/sqlite ]; then
-          rm -rf /app/database/sqlite
-          ln -s /data/sqlite /app/database/sqlite
-        fi
-        exec /docker-entrypoint.sh
+        cp /data/.env /data/app/.env
+        chmod 600 /data/app/.env
+        sed -i 's|^DB_DATABASE=.*|DB_DATABASE=/data/sqlite/database.sqlite|' /data/app/.env
+        sed 's|root /app/public|root /data/app/public|' /etc/caddy/Caddyfile > /tmp/Caddyfile
+        cd /data/app
+        php artisan migrate --force
+        php artisan config:cache
+        php artisan view:cache
+        exec frankenphp run --config /tmp/Caddyfile
     healthcheck:
       # HTTP probe of the login
       # page over busybox wget
