@@ -131,9 +131,9 @@ services:
     # ini override pointing opcache.file_cache at
     # /data/opcache (the image default is a
     # root-owned directory PHP 8.5 refuses as a
-    # fatal error under uid 1000). The generated Caddyfile only
-    # rewrites the document root to /data/app/
-    # public. Then migrations, config:cache and
+    # fatal error under uid 1000). The generated
+    # Caddyfile only rewrites the document root to
+    # /data/app/public. Then migrations, config:cache and
     # view:cache run inside the copy (writable as
     # uid 1000) and frankenphp starts. An existing
     # .env is never overwritten, so closing
